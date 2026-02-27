@@ -32,9 +32,11 @@ async def main():
     print(f"User: {prompt}\n")
     print("Assistant: ", end="", flush=True)
 
-    # Iterate through response chunks as they arrive
-    async for chunk in session.stream_response(prompt):
-        print(chunk, end="", flush=True)
+    # Each snapshot is the full text so far; print only the new portion
+    prev_len = 0
+    async for snapshot in session.stream_response(prompt):
+        print(snapshot[prev_len:], end="", flush=True)
+        prev_len = len(snapshot)
 
     print("\n")
 

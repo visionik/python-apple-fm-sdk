@@ -16,6 +16,7 @@ The example shows:
 """
 
 import json
+import os
 from typing import Dict, List, Any
 
 
@@ -294,8 +295,12 @@ def main():
     print("This demonstrates how to analyze session data exported from")
     print("your Swift app using the Foundation Models Framework.\n")
 
-    # Use tester transcript
-    transcript_file = "tests/tester_schemas/test_transcript_full.json"
+    # Use tester transcript (resolve relative to project root, not cwd)
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    project_root = os.path.dirname(script_dir)
+    transcript_file = os.path.join(
+        project_root, "tests", "tester_schemas", "test_transcript_full.json"
+    )
 
     # Load and analyze transcript
     print("Loading transcript...")
