@@ -1,0 +1,295 @@
+version: "3"
+
+set:
+  - errexit
+  - nounset
+  - pipefail
+
+tasks:
+  default:
+    desc: List available tasks
+    cmds:
+      - task --list
+
+  deps:
+    desc: Install developer dependencies needed for checks
+    cmds:
+      - uv pip install pytest pytest-asyncio pytest-cov pytest-mock ruff black isort mypy httpx fastapi uvicorn sse-starlette schemathesis
+
+  fmt:
+    desc: Format Python code (ruff + black + isort)
+    cmds:
+      - python -m ruff format examples/openai_completions_server tests/test_openai_completions_server
+      - python -m isort examples/openai_completions_server tests/test_openai_completions_server
+      - python -m black examples/openai_completions_server tests/test_openai_completions_server
+
+  fmt:check:
+    desc: Check formatting without modifying files
+    cmds:
+      - python -m ruff format --check examples/openai_completions_server tests/test_openai_completions_server
+      - python -m isort --check-only examples/openai_completions_server tests/test_openai_completions_server
+      - python -m black --check examples/openai_completions_server tests/test_openai_completions_server
+
+  lint:
+    desc: Run lint checks
+    cmds:
+      - python -m ruff check examples/openai_completions_server tests/test_openai_completions_server
+
+  typecheck:
+    desc: Run strict static type checks for the server implementation
+    cmds:
+      - python -m mypy --strict examples/openai_completions_server
+
+  test:
+    desc: Run unit and non-live integration tests
+    cmds:
+      - python -m pytest tests/test_openai_completions_server -q
+
+  test:coverage:
+    desc: Run tests with coverage for openai_completions_server
+    cmds:
+      - python -m pytest tests/test_openai_completions_server --cov=examples/openai_completions_server --cov-report=term -q
+
+  test:integration:live:
+    desc: Run live integration tests against Apple FM (requires local model availability)
+    cmds:
+      - RUN_LIVE_FM_TESTS=1 python -m pytest tests/test_openai_completions_server/test_integration.py -v --tb=short
+
+  test:schemathesis:live:
+    desc: Run Schemathesis contract testing against local OpenAI-compatible server
+    cmds:
+      - |
+        bash -lc '
+          HOST=${FM_TEST_HOST:-127.0.0.1}
+          PORT=${FM_TEST_PORT:-8010}
+          MAX_EXAMPLES=${SCHEMATHESIS_MAX_EXAMPLES:-20}
+          REQUEST_TIMEOUT=${SCHEMATHESIS_REQUEST_TIMEOUT:-30}
+          WORKERS=${SCHEMATHESIS_WORKERS:-1}
+
+          if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+            if [ -z "${FM_TEST_PORT:-}" ]; then
+              PORT=$(python -c "import socket; s=socket.socket(); s.bind((\"127.0.0.1\", 0)); print(s.getsockname()[1]); s.close()")
+            else
+              exit 1
+            fi
+          fi
+
+          PYTHONPATH=examples python -m openai_completions_server --host "$HOST" --port "$PORT" >/tmp/openai-fm-server.log 2>&1 &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID >/dev/null 2>&1 || true" EXIT
+          sleep 3
+          kill -0 "$SERVER_PID" >/dev/null 2>&1
+
+          SCHEMATHESIS_HOOKS=schemathesis_hooks uvx schemathesis run "http://$HOST:$PORT/openapi.json" \
+            --url "http://$HOST:$PORT" \
+            --workers "$WORKERS" \
+            --request-timeout "$REQUEST_TIMEOUT" \
+            --phases coverage \
+            --checks status_code_conformance,content_type_conformance,response_schema_conformance \
+            --exclude-checks positive_data_acceptance,negative_data_rejection,not_a_server_error \
+            --max-examples "$MAX_EXAMPLES" \
+            --continue-on-failure
+        '
+
+  test:schemathesis:fuzz:live:
+    desc: Run Schemathesis fuzz testing against local OpenAI-compatible server
+    cmds:
+      - |
+        bash -lc '
+          HOST=${FM_TEST_HOST:-127.0.0.1}
+          PORT=${FM_TEST_PORT:-8010}
+          MAX_EXAMPLES=${SCHEMATHESIS_MAX_EXAMPLES:-20}
+          REQUEST_TIMEOUT=${SCHEMATHESIS_REQUEST_TIMEOUT:-30}
+          WORKERS=${SCHEMATHESIS_WORKERS:-1}
+
+          if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+            if [ -z "${FM_TEST_PORT:-}" ]; then
+              PORT=$(python -c "import socket; s=socket.socket(); s.bind((\"127.0.0.1\", 0)); print(s.getsockname()[1]); s.close()")
+            else
+              exit 1
+            fi
+          fi
+
+          PYTHONPATH=examples python -m openai_completions_server --host "$HOST" --port "$PORT" >/tmp/openai-fm-server.log 2>&1 &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID >/dev/null 2>&1 || true" EXIT
+          sleep 3
+          kill -0 "$SERVER_PID" >/dev/null 2>&1
+
+          SCHEMATHESIS_HOOKS=schemathesis_hooks uvx schemathesis run "http://$HOST:$PORT/openapi.json" \
+            --url "http://$HOST:$PORT" \
+            --workers "$WORKERS" \
+            --request-timeout "$REQUEST_TIMEOUT" \
+            --phases fuzzing \
+            --max-examples "$MAX_EXAMPLES" \
+            --continue-on-failure
+        '
+
+  test:guidellm:live:
+    desc: Run GuideLLM benchmark against local OpenAI-compatible server (conservative defaults)
+    cmds:
+      - |
+        bash -lc '
+          HOST=${FM_TEST_HOST:-127.0.0.1}
+          PORT=${FM_TEST_PORT:-8010}
+          MAX_SECONDS=${GUIDELLM_MAX_SECONDS:-30}
+          PROFILE_NAME=${GUIDELLM_PROFILE:-concurrent}
+          RATE_VALUE=${GUIDELLM_RATE:-4}
+          MAX_REQUESTS=${GUIDELLM_MAX_REQUESTS:-200}
+          MAX_ERRORS=${GUIDELLM_MAX_ERRORS:-20}
+          MAX_ERROR_RATE=${GUIDELLM_MAX_ERROR_RATE:-0.5}
+          MODEL_NAME=${GUIDELLM_MODEL:-apple-fm}
+          PROCESSOR_NAME=${GUIDELLM_PROCESSOR:-gpt2}
+          SCENARIO_NAME=${GUIDELLM_SCENARIO:-chat}
+          DATA_NUM_WORKERS=${GUIDELLM_DATA_NUM_WORKERS:-0}
+          PYTHON_VERSION=${GUIDELLM_PYTHON_VERSION:-3.12}
+          SERVER_MAX_IN_FLIGHT_REQUESTS=${GUIDELLM_SERVER_MAX_IN_FLIGHT_REQUESTS:-16}
+          SERVER_UVICORN_LIMIT_CONCURRENCY=${GUIDELLM_SERVER_UVICORN_LIMIT_CONCURRENCY:-64}
+          WARNING_FILTER=${GUIDELLM_WARNING_FILTER:-1}
+
+          if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+            if [ -z "${FM_TEST_PORT:-}" ]; then
+              PORT=$(python -c "import socket; s=socket.socket(); s.bind((\"127.0.0.1\", 0)); print(s.getsockname()[1]); s.close()")
+            else
+              exit 1
+            fi
+          fi
+
+          FM_MAX_IN_FLIGHT_REQUESTS="$SERVER_MAX_IN_FLIGHT_REQUESTS" FM_UVICORN_LIMIT_CONCURRENCY="$SERVER_UVICORN_LIMIT_CONCURRENCY" PYTHONPATH=examples python -m openai_completions_server --host "$HOST" --port "$PORT" >/tmp/openai-fm-server.log 2>&1 &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID >/dev/null 2>&1 || true" EXIT
+          sleep 3
+          kill -0 "$SERVER_PID" >/dev/null 2>&1
+
+          if [ "$WARNING_FILTER" = "1" ]; then
+            NO_PROXY="*" no_proxy="*" HTTP_PROXY="" HTTPS_PROXY="" ALL_PROXY="" \
+            HF_HUB_VERBOSITY=error TRANSFORMERS_VERBOSITY=error PYTHONWARNINGS=ignore \
+            uvx --python "$PYTHON_VERSION" guidellm benchmark run \
+              --target "http://$HOST:$PORT" \
+              --scenario "$SCENARIO_NAME" \
+              --profile "$PROFILE_NAME" \
+              --rate "$RATE_VALUE" \
+              --model "$MODEL_NAME" \
+              --processor "$PROCESSOR_NAME" \
+              --data-num-workers "$DATA_NUM_WORKERS" \
+              --backend-kwargs "{\"validate_backend\": false}" \
+              --max-seconds "$MAX_SECONDS" \
+              --max-requests "$MAX_REQUESTS" \
+              --max-errors "$MAX_ERRORS" \
+              --max-error-rate "$MAX_ERROR_RATE" \
+              --disable-console \
+              2> >(sed -E "/^[[:space:]]*(WARNING:|Warning:)/d" >&2) \
+              | sed -E "/^[[:space:]]*(WARNING:|Warning:)/d"
+          else
+            NO_PROXY="*" no_proxy="*" HTTP_PROXY="" HTTPS_PROXY="" ALL_PROXY="" \
+            uvx --python "$PYTHON_VERSION" guidellm benchmark run \
+              --target "http://$HOST:$PORT" \
+              --scenario "$SCENARIO_NAME" \
+              --profile "$PROFILE_NAME" \
+              --rate "$RATE_VALUE" \
+              --model "$MODEL_NAME" \
+              --processor "$PROCESSOR_NAME" \
+              --data-num-workers "$DATA_NUM_WORKERS" \
+              --backend-kwargs "{\"validate_backend\": false}" \
+              --max-seconds "$MAX_SECONDS" \
+              --max-requests "$MAX_REQUESTS" \
+              --max-errors "$MAX_ERRORS" \
+              --max-error-rate "$MAX_ERROR_RATE" \
+              --disable-console
+          fi
+        '
+  test:guidellm:live:output:
+    desc: Run GuideLLM benchmark with live GuideLLM console output only (server logs stay in file)
+    cmds:
+      - |
+        bash -lc '
+          HOST=${FM_TEST_HOST:-127.0.0.1}
+          PORT=${FM_TEST_PORT:-8010}
+          MAX_SECONDS=${GUIDELLM_MAX_SECONDS:-30}
+          PROFILE_NAME=${GUIDELLM_PROFILE:-concurrent}
+          RATE_VALUE=${GUIDELLM_RATE:-4}
+          MAX_REQUESTS=${GUIDELLM_MAX_REQUESTS:-200}
+          MAX_ERRORS=${GUIDELLM_MAX_ERRORS:-20}
+          MAX_ERROR_RATE=${GUIDELLM_MAX_ERROR_RATE:-0.5}
+          MODEL_NAME=${GUIDELLM_MODEL:-apple-fm}
+          PROCESSOR_NAME=${GUIDELLM_PROCESSOR:-gpt2}
+          SCENARIO_NAME=${GUIDELLM_SCENARIO:-chat}
+          DATA_NUM_WORKERS=${GUIDELLM_DATA_NUM_WORKERS:-0}
+          PYTHON_VERSION=${GUIDELLM_PYTHON_VERSION:-3.12}
+          SERVER_MAX_IN_FLIGHT_REQUESTS=${GUIDELLM_SERVER_MAX_IN_FLIGHT_REQUESTS:-16}
+          SERVER_UVICORN_LIMIT_CONCURRENCY=${GUIDELLM_SERVER_UVICORN_LIMIT_CONCURRENCY:-64}
+          LOG_PATH=/tmp/openai-fm-server.log
+          WARNING_FILTER=${GUIDELLM_WARNING_FILTER:-1}
+
+          if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+            if [ -z "${FM_TEST_PORT:-}" ]; then
+              PORT=$(python -c "import socket; s=socket.socket(); s.bind((\"127.0.0.1\", 0)); print(s.getsockname()[1]); s.close()")
+            else
+              exit 1
+            fi
+          fi
+
+          : > "$LOG_PATH"
+          FM_MAX_IN_FLIGHT_REQUESTS="$SERVER_MAX_IN_FLIGHT_REQUESTS" FM_UVICORN_LIMIT_CONCURRENCY="$SERVER_UVICORN_LIMIT_CONCURRENCY" PYTHONPATH=examples python -m openai_completions_server --host "$HOST" --port "$PORT" >"$LOG_PATH" 2>&1 &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID >/dev/null 2>&1 || true" EXIT
+          sleep 3
+          kill -0 "$SERVER_PID" >/dev/null 2>&1
+
+          if [ "$WARNING_FILTER" = "1" ]; then
+            NO_PROXY="*" no_proxy="*" HTTP_PROXY="" HTTPS_PROXY="" ALL_PROXY="" \
+            HF_HUB_VERBOSITY=error TRANSFORMERS_VERBOSITY=error PYTHONWARNINGS=ignore \
+            uvx --python "$PYTHON_VERSION" guidellm benchmark run \
+              --target "http://$HOST:$PORT" \
+              --scenario "$SCENARIO_NAME" \
+              --profile "$PROFILE_NAME" \
+              --rate "$RATE_VALUE" \
+              --model "$MODEL_NAME" \
+              --processor "$PROCESSOR_NAME" \
+              --data-num-workers "$DATA_NUM_WORKERS" \
+              --backend-kwargs "{\"validate_backend\": false}" \
+              --max-seconds "$MAX_SECONDS" \
+              --max-requests "$MAX_REQUESTS" \
+              --max-errors "$MAX_ERRORS" \
+              --max-error-rate "$MAX_ERROR_RATE"
+          else
+            NO_PROXY="*" no_proxy="*" HTTP_PROXY="" HTTPS_PROXY="" ALL_PROXY="" \
+            uvx --python "$PYTHON_VERSION" guidellm benchmark run \
+              --target "http://$HOST:$PORT" \
+              --scenario "$SCENARIO_NAME" \
+              --profile "$PROFILE_NAME" \
+              --rate "$RATE_VALUE" \
+              --model "$MODEL_NAME" \
+              --processor "$PROCESSOR_NAME" \
+              --data-num-workers "$DATA_NUM_WORKERS" \
+              --backend-kwargs "{\"validate_backend\": false}" \
+              --max-seconds "$MAX_SECONDS" \
+              --max-requests "$MAX_REQUESTS" \
+              --max-errors "$MAX_ERRORS" \
+              --max-error-rate "$MAX_ERROR_RATE"
+          fi
+        '
+  test:guidellm:live:broad:
+    desc: Run broader GuideLLM benchmark matrix across profiles and rates
+    cmds:
+      - |
+        bash -lc '
+          BROAD_PROFILES=${GUIDELLM_BROAD_PROFILES:-concurrent throughput poisson}
+          BROAD_RATES=${GUIDELLM_BROAD_RATES:-1,2,4,8,16}
+          BROAD_MAX_SECONDS=${GUIDELLM_BROAD_MAX_SECONDS:-30}
+
+          for PROFILE_NAME in $BROAD_PROFILES; do
+            GUIDELLM_PROFILE="$PROFILE_NAME" \
+            GUIDELLM_RATE="$BROAD_RATES" \
+            GUIDELLM_MAX_SECONDS="$BROAD_MAX_SECONDS" \
+            task test:guidellm:live:output
+          done
+        '
+
+  check:
+    desc: Full quality gate for openai_completions_server
+    deps:
+      - fmt:check
+      - lint
+      - typecheck
+      - test:coverage

@@ -1,0 +1,49 @@
+{
+  "vContextInfo": {
+    "version": "0.4"
+  },
+  "todoList": {
+    "items": [
+      {
+        "id": "29cdf270-9971-4718-af52-6abd5987d2ae",
+        "title": "Set tuned backpressure defaults in Task wiring",
+        "status": "completed",
+        "narrative": {
+          "Background": "User approved applying the tuned benchmark defaults.",
+          "Problem": "Need default FM backpressure env values in benchmark task flows."
+        },
+        "priority": "high"
+      },
+      {
+        "id": "aab15454-3b65-4007-a2a6-8aeda1ec9d80",
+        "title": "Diagnose current no-response runtime path",
+        "status": "completed",
+        "narrative": {
+          "Background": "Recent logs still show RuntimeError no response returned under pressure.",
+          "Problem": "Need exact active traceback location before final fix."
+        },
+        "priority": "high"
+      },
+      {
+        "id": "adc1e53d-3b6f-49ca-84f3-6bceb16f62a9",
+        "title": "Patch middleware/disconnect handling",
+        "status": "completed",
+        "narrative": {
+          "Background": "Server should fail gracefully on disconnect/shutdown.",
+          "Problem": "Prevent no-response runtime errors in middleware chain."
+        },
+        "priority": "high"
+      },
+      {
+        "id": "f252f702-1628-43eb-b57f-8e173c399b64",
+        "title": "Validate with tests and benchmark smoke run",
+        "status": "completed",
+        "narrative": {
+          "Background": "Behavior changes affect core API and benchmark setup.",
+          "Problem": "Need verification via tests plus short poisson run."
+        },
+        "priority": "high"
+      }
+    ]
+  }
+}
